@@ -21,6 +21,12 @@
 		<string>ar</string>
 		<string>th</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Serve per inviare la fotocamera dell'iPad al PC come webcam.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ipadcam._tcp</string>
+	</array>
 	<key>NSCameraUseExternalDeviceType</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
