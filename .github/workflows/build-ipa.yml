@@ -7,7 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,11 +42,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DongledCam-ipa
+          name: DongledCam-ipa-${{ matrix.os }}
           path: DongledCam.ipa
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-log
+          name: build-log-${{ matrix.os }}
           path: build.log
