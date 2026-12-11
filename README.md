@@ -72,6 +72,8 @@ Fatto: tocca il pulsante della videocamera in basso a destra e sul PC scegli **�
 | **tieni premuto** | apre il menu delle impostazioni |
 | tocca lo schermo | il pulsante, che dopo qualche secondo si attenua, torna visibile |
 
+Accanto al pulsante c'è l'indicatore della batteria: **verde con il fulmine** se l'iPad si sta caricando, bianco (rosso sotto il 20%) se non è in carica. Con la capture card nell'unica porta USB‑C l'iPad si carica solo se l'adattatore ha la ricarica passante, e così lo vedi subito.
+
 Accanto al pulsante compare lo stato. *«Webcam accesa (Fotocamera anteriore, 1920×1080 30fps + capture) • 192.168.1.24:8081»* vuol dire che fotocamera e capture card vanno insieme.
 
 ### Il menu

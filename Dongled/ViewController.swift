@@ -31,6 +31,10 @@ final class ViewController: UIViewController, CaptureManagerDelegate {
     private let webcamLabel = UILabel()
     private var webcamLabelTimer: Timer?
     private var webcamButtonFadeTimer: Timer?
+    private let batteryView = UIView()
+    private let batteryIcon = UIImageView()
+    private let batteryLabel = UILabel()
+    private var lastBatteryState: UIDevice.BatteryState = .unknown
     private static let webcamEnabledKey = "webcamEnabled"
     private var trackedDeviceIDs = Set<String>()
     private var needsSessionRestart = false
@@ -451,12 +455,17 @@ extension ViewController {
         webcamLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webcamLabel)
 
+        setupBatteryIndicator()
+
         NSLayoutConstraint.activate([
             webcamButton.widthAnchor.constraint(equalToConstant: 52),
             webcamButton.heightAnchor.constraint(equalToConstant: 52),
             webcamButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             webcamButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            webcamLabel.trailingAnchor.constraint(equalTo: webcamButton.leadingAnchor, constant: -10),
+            batteryView.trailingAnchor.constraint(equalTo: webcamButton.leadingAnchor, constant: -10),
+            batteryView.centerYAnchor.constraint(equalTo: webcamButton.centerYAnchor),
+            batteryView.heightAnchor.constraint(equalToConstant: 36),
+            webcamLabel.trailingAnchor.constraint(equalTo: batteryView.leadingAnchor, constant: -10),
             webcamLabel.centerYAnchor.constraint(equalTo: webcamButton.centerYAnchor),
             webcamLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             webcamLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
@@ -483,6 +492,84 @@ extension ViewController {
         }
         UserDefaults.standard.set(webcam.wantsRunning, forKey: Self.webcamEnabledKey)
         refreshWebcamButton()
+    }
+
+    // MARK: Battery indicator
+    // With the capture card in the only USB-C port the iPad may not be charging: show it at a glance.
+
+    fileprivate func setupBatteryIndicator() {
+        batteryView.backgroundColor = UIColor(white: 0.1, alpha: 0.75)
+        batteryView.layer.cornerRadius = 18
+        batteryView.translatesAutoresizingMaskIntoConstraints = false
+        batteryView.isUserInteractionEnabled = false
+        batteryView.isAccessibilityElement = true
+
+        batteryIcon.contentMode = .scaleAspectFit
+        batteryIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        batteryLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        batteryLabel.textColor = .white
+
+        let stack = UIStackView(arrangedSubviews: [batteryIcon, batteryLabel])
+        stack.axis = .horizontal
+        stack.spacing = 6
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        batteryView.addSubview(stack)
+        view.addSubview(batteryView)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: batteryView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: batteryView.trailingAnchor, constant: -12),
+            stack.centerYAnchor.constraint(equalTo: batteryView.centerYAnchor),
+        ])
+
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        for name in [UIDevice.batteryStateDidChangeNotification, UIDevice.batteryLevelDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.updateBatteryIndicator()
+            }
+        }
+        updateBatteryIndicator()
+    }
+
+    fileprivate func updateBatteryIndicator() {
+        let device = UIDevice.current
+        let level = device.batteryLevel
+        let percent = level >= 0 ? Int((level * 100).rounded()) : nil
+        let percentText = percent.map { "\($0)%" } ?? "--"
+
+        let symbol: String
+        let color: UIColor
+        let state: String
+        switch device.batteryState {
+        case .charging:
+            symbol = "battery.100percent.bolt"
+            color = .systemGreen
+            state = "In carica"
+        case .full:
+            symbol = "battery.100percent.bolt"
+            color = .systemGreen
+            state = "Carica completa"
+        case .unplugged:
+            let p = percent ?? 100
+            symbol = p <= 10 ? "battery.0percent" : p <= 35 ? "battery.25percent" : p <= 60 ? "battery.50percent" : p <= 85 ? "battery.75percent" : "battery.100percent"
+            color = p <= 20 ? .systemRed : .white
+            state = "Non in carica"
+        default:
+            symbol = "battery.100percent"
+            color = .white
+            state = "Batteria"
+        }
+        batteryIcon.image = UIImage(systemName: symbol)
+        batteryIcon.tintColor = color
+        batteryLabel.text = percentText
+        batteryLabel.textColor = color == .white ? .white : color
+        batteryView.accessibilityLabel = "\(state), \(percentText)"
+
+        /// Charging stopped (e.g. capture card swapped for a non pass-through cable): tell the user
+        if device.batteryState == .unplugged, lastBatteryState == .charging || lastBatteryState == .full {
+            showWebcamStatus("Batteria non in carica (\(percentText))")
+        }
+        lastBatteryState = device.batteryState
     }
 
     // MARK: Settings menu
@@ -596,11 +683,19 @@ extension ViewController {
             ? UIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 0.85)
             : UIColor(white: 0.1, alpha: 0.75)
         view.bringSubviewToFront(webcamButton)
+        view.bringSubviewToFront(batteryView)
         view.bringSubviewToFront(webcamLabel)
-        UIView.animate(withDuration: 0.2) { self.webcamButton.alpha = 1 }
+        UIView.animate(withDuration: 0.2) {
+            self.webcamButton.alpha = 1
+            self.batteryView.alpha = 1
+        }
         webcamButtonFadeTimer?.invalidate()
         webcamButtonFadeTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
-            UIView.animate(withDuration: 0.6) { self?.webcamButton.alpha = 0.12 }
+            UIView.animate(withDuration: 0.6) {
+                self?.webcamButton.alpha = 0.12
+                /// Unplugged stays a bit more visible so it gets noticed
+                self?.batteryView.alpha = UIDevice.current.batteryState == .unplugged ? 0.45 : 0.12
+            }
         }
     }
 
