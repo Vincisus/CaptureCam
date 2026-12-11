@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Capture Cam: l'iPad fa da secondo schermo e da webcam del PC, insieme">
+  <style>
+    .f{font-family:'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,sans-serif}
+    .w{font-family:'Segoe UI Semibold','Segoe UI',Inter,system-ui,sans-serif;font-weight:600}
+    .dot{animation:pulse 2s ease-in-out infinite}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+    .a1,.a2,.a3{opacity:.15;animation:wave 2.4s ease-in-out infinite}
+    .a2{animation-delay:.3s}.a3{animation-delay:.6s}
+    @keyframes wave{0%,100%{opacity:.15}40%{opacity:1}}
+    .scan{animation:scan 4s linear infinite}
+    @keyframes scan{0%{transform:translateY(0)}100%{transform:translateY(118px)}}
+    @media (prefers-reduced-motion:reduce){.dot,.a1,.a2,.a3,.scan{animation:none}.a1,.a2,.a3{opacity:1}}
+  </style>
+  <rect width="1200" height="320" rx="20" fill="#0b0c10"/>
+  <rect x="1" y="1" width="1198" height="318" rx="19" fill="none" stroke="#22252e" stroke-width="2"/>
+
+  <g>
+    <circle class="dot" cx="76" cy="92" r="6" fill="#ff6b4a"/>
+    <text x="94" y="98" class="f" font-size="17" fill="#9a9fae" letter-spacing="2.5">APP PER IPAD + WINDOWS 11</text>
+  </g>
+  <text x="68" y="172" class="f" font-size="76" font-weight="700" fill="#ffffff" letter-spacing="-2">Capture<tspan fill="#ff6b4a">Cam</tspan></text>
+  <text x="70" y="222" class="f" font-size="24" fill="#c3c7d2">L'iPad fa da secondo schermo del PC</text>
+  <text x="70" y="254" class="f" font-size="24" fill="#c3c7d2">e da webcam, nello stesso momento.</text>
+
+  <!-- iPad con lo schermo del PC e la webcam -->
+  <g transform="translate(640 44)">
+    <rect width="300" height="216" rx="22" fill="#15171d" stroke="#2c303b" stroke-width="3"/>
+    <circle cx="150" cy="12" r="4" fill="#ff6b4a"/>
+    <rect x="16" y="24" width="268" height="176" rx="8" fill="#1b2a44"/>
+    <!-- desktop del PC -->
+    <rect x="16" y="182" width="268" height="18" rx="0" fill="#0f1726"/>
+    <g fill="#2e4a78"><rect x="34" y="44" width="28" height="22" rx="4"/><rect x="34" y="78" width="28" height="22" rx="4"/><rect x="34" y="112" width="28" height="22" rx="4"/></g>
+    <rect x="92" y="46" width="170" height="110" rx="6" fill="#e9ecf3"/>
+    <rect x="92" y="46" width="170" height="16" rx="6" fill="#c9cfdc"/>
+    <g fill="#b7becd"><rect x="104" y="74" width="120" height="7" rx="3"/><rect x="104" y="89" width="146" height="7" rx="3"/><rect x="104" y="104" width="96" height="7" rx="3"/></g>
+    <rect class="scan" x="16" y="24" width="268" height="2" fill="#ffffff" opacity=".12"/>
+    <text x="150" y="242" class="w" font-size="15" fill="#9a9fae" text-anchor="middle">schermo del PC via capture card</text>
+  </g>
+
+  <!-- onde Wi-Fi -->
+  <g transform="translate(978 152)" fill="none" stroke="#ff6b4a" stroke-width="5" stroke-linecap="round">
+    <path class="a1" d="M0 -14 a20 20 0 0 1 0 28"/>
+    <path class="a2" d="M14 -28 a40 40 0 0 1 0 56"/>
+    <path class="a3" d="M28 -42 a60 60 0 0 1 0 84"/>
+  </g>
+
+  <!-- finestra webcam sul PC -->
+  <g transform="translate(1040 92)">
+    <rect width="124" height="120" rx="14" fill="#15171d" stroke="#2c303b" stroke-width="2"/>
+    <circle cx="62" cy="52" r="22" fill="#2c303b"/>
+    <path d="M24 108 a38 30 0 0 1 76 0 z" fill="#2c303b"/>
+    <circle cx="106" cy="16" r="6" fill="#ff6b4a" class="dot"/>
+    <text x="62" y="146" class="w" font-size="15" fill="#9a9fae" text-anchor="middle">iPad Webcam</text>
+  </g>
+</svg>

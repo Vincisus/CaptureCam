@@ -2,7 +2,8 @@ name: Build unsigned IPA
 
 on:
   push:
-    branches: [webcam]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "windows/**"]
   workflow_dispatch:
 
 jobs:

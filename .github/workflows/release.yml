@@ -1,0 +1,79 @@
+name: Release
+
+# Publishing a GitHub release (tag vX.Y.Z) builds both halves of Capture Cam
+# and attaches them to the release:
+#   CaptureCam.ipa              the iPad app (unsigned, for sideloading)
+#   CaptureCam-Windows.zip      the "iPad Webcam" virtual camera for Windows 11
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the files to"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  ipad:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Several images: GitHub's macOS queue is often slow, the first one to run wins
+        os: [macos-26, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Dongled.xcodeproj -scheme Dongled -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.vincisus.dongledcam \
+            INFOPLIST_KEY_CFBundleDisplayName="Capture Cam" \
+            MARKETING_VERSION="${TAG#v}" \
+            build | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+
+      - name: Package and attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Dongled.app Payload/
+          zip -qry CaptureCam.ipa Payload
+          gh release upload "$TAG" CaptureCam.ipa --clobber
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        working-directory: windows
+        run: |
+          nuget restore VCamSample.sln
+          msbuild VCamSample.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+
+      - name: Package and attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $pkg = New-Item -ItemType Directory "CaptureCam-Windows" -Force
+          Copy-Item windows/x64/Release/VCamSampleSource.dll "$pkg/iPadWebcamSource.dll"
+          Copy-Item windows/x64/Release/VCamSample.exe "$pkg/iPadWebcam.exe"
+          Copy-Item windows/install/* $pkg
+          Compress-Archive -Path "$pkg/*" -DestinationPath CaptureCam-Windows.zip
+          gh release upload $env:TAG CaptureCam-Windows.zip --clobber
