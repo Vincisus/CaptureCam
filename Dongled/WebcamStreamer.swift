@@ -15,6 +15,33 @@ import CoreImage
 import Network
 import UIKit
 
+/// User-tunable webcam options, persisted in UserDefaults
+struct WebcamSettings: Codable, Equatable {
+    /// AVCaptureDevice.uniqueID of the chosen camera; nil = front camera
+    var cameraID: String?
+    /// Target picture height (short side): 720, 1080, 1440 or 2160
+    var height: Int = 1080
+    var fps: Int = 30
+    /// JPEG quality 0…1
+    var quality: Double = 0.75
+    var zoom: Double = 1
+    var mirror: Bool = false
+
+    private static let key = "webcamSettings"
+
+    static func load() -> WebcamSettings {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let settings = try? JSONDecoder().decode(WebcamSettings.self, from: data) else { return WebcamSettings() }
+        return settings
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+}
+
 final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     static let port: UInt16 = 8081
@@ -24,7 +51,10 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     var onStatus: ((String) -> Void)?
 
     private(set) var wantsRunning = false
-    private(set) var position: AVCaptureDevice.Position = .front
+    private(set) var settings = WebcamSettings.load()
+    /// Read on videoQueue; a stale value only affects one frame
+    private var liveQuality = 0.75
+    private var liveMirror = false
 
     /// On iPad the capture card owner hosts the camera in its multi-camera session
     weak var host: CaptureManager? {
@@ -85,13 +115,105 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         status("Webcam spenta")
     }
 
-    func switchCamera() {
-        position = (position == .front) ? .back : .front
+    /// Changes settings; restarts the camera only when the format or camera must change.
+    func update(_ change: (inout WebcamSettings) -> Void) {
+        var new = settings
+        change(&new)
+        guard new != settings else { return }
+        let old = settings
+        settings = new
+        new.save()
+        liveQuality = new.quality
+        liveMirror = new.mirror
+        guard wantsRunning else { return }
+        sessionQueue.async {
+            let needsRestart = new.cameraID != old.cameraID || new.height != old.height
+                || (new.fps != old.fps && !(self.camera.map { Self.supports($0.activeFormat, fps: new.fps) } ?? false))
+            if needsRestart {
+                self.stopSession()
+                self.startSession()
+            } else if let camera = self.camera {
+                Self.applyRate(camera, fps: new.fps, zoom: new.zoom)
+                self.announceOn()
+            }
+        }
+    }
+
+    /// Restarts the camera so a new Center Stage / effect preference picks a suitable format.
+    func restartCamera() {
         guard wantsRunning else { return }
         sessionQueue.async {
             self.stopSession()
             self.startSession()
         }
+    }
+
+    /// The camera currently streaming (or that will be used)
+    var currentCamera: AVCaptureDevice? {
+        camera ?? Self.resolveCamera(settings.cameraID)
+    }
+
+    static func availableCameras() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
+            mediaType: .video,
+            position: .unspecified
+        ).devices.sorted { ($0.position == .front ? 0 : 1, $0.deviceType.rawValue) < ($1.position == .front ? 0 : 1, $1.deviceType.rawValue) }
+    }
+
+    static func resolveCamera(_ id: String?) -> AVCaptureDevice? {
+        if let id, let device = availableCameras().first(where: { $0.uniqueID == id }) { return device }
+        return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+            ?? availableCameras().first
+    }
+
+    // MARK: - Formats
+
+    static func supports(_ format: AVCaptureDevice.Format, fps: Int) -> Bool {
+        format.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(fps) - 0.01 }
+    }
+
+    /// Formats ordered from best to worst match for the settings
+    static func candidateFormats(for device: AVCaptureDevice, settings: WebcamSettings, multiCam: Bool) -> [AVCaptureDevice.Format] {
+        var formats = device.formats.filter { format in
+            let sub = CMFormatDescriptionGetMediaSubType(format.formatDescription)
+            return (!multiCam || format.isMultiCamSupported)
+                && (sub == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || sub == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+        }
+        let withFps = formats.filter { supports($0, fps: settings.fps) }
+        if !withFps.isEmpty { formats = withFps }
+
+        /// Keep effects the user turned on in Control Center available when possible
+        let wantsCenterStage = device.position == .front && AVCaptureDevice.isCenterStageEnabled
+        let wantsPortrait = AVCaptureDevice.isPortraitEffectEnabled
+        func score(_ f: AVCaptureDevice.Format) -> (Int, Int, Int, Int) {
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let short = Int(min(d.width, d.height)), long = Int(max(d.width, d.height))
+            let effects = (wantsCenterStage && !f.isCenterStageSupported ? 1 : 0) + (wantsPortrait && !f.isPortraitEffectSupported ? 1 : 0)
+            let is16x9 = long * 9 == short * 16 ? 0 : 1
+            return (effects, abs(short - settings.height), is16x9, -long)
+        }
+        return formats.sorted { score($0) < score($1) }
+    }
+
+    static func applyRate(_ device: AVCaptureDevice, fps: Int, zoom: Double) {
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        let maxRate = device.activeFormat.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30
+        let rate = Int32(min(Double(fps), maxRate).rounded(.down))
+        if rate > 0 {
+            device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: rate)
+            device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: rate)
+        }
+        let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 10)
+        device.videoZoomFactor = max(device.minAvailableVideoZoomFactor, min(CGFloat(zoom), maxZoom))
+        device.unlockForConfiguration()
+    }
+
+    static func describe(_ device: AVCaptureDevice) -> String {
+        let d = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        let duration = device.activeVideoMinFrameDuration
+        let fps = duration.seconds > 0 ? Int((1 / duration.seconds).rounded()) : 0
+        return "\(d.width)×\(d.height) \(fps)fps"
     }
 
     /// Camera is suspended by iPadOS in the background; call this when the app is active again.
@@ -142,7 +264,9 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     private func startSession() {
         guard wantsRunning, session == nil, !hosted else { return }
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) else {
+        liveQuality = settings.quality
+        liveMirror = settings.mirror
+        guard let device = Self.resolveCamera(settings.cameraID) else {
             status("Fotocamera non trovata")
             return
         }
@@ -154,7 +278,7 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             /// Share one multi-camera session with the capture card
             hosted = true
             status("Avvio webcam…")
-            host.setWebcam(camera: device, output: output)
+            host.setWebcam(camera: device, output: output, settings: settings)
             return
         }
 
@@ -163,11 +287,7 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if session.isMultitaskingCameraAccessSupported {
             session.isMultitaskingCameraAccessEnabled = true
         }
-        if session.canSetSessionPreset(.hd1920x1080) {
-            session.sessionPreset = .hd1920x1080
-        } else if session.canSetSessionPreset(.hd1280x720) {
-            session.sessionPreset = .hd1280x720
-        }
+        session.sessionPreset = .inputPriority
         do {
             let input = try AVCaptureDeviceInput(device: device)
             guard session.canAddInput(input) else {
@@ -184,12 +304,12 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if session.canAddOutput(output) { session.addOutput(output) }
         session.commitConfiguration()
 
-        do {
-            try device.lockForConfiguration()
-            device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-            device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+        if let format = Self.candidateFormats(for: device, settings: settings, multiCam: false).first,
+           (try? device.lockForConfiguration()) != nil {
+            device.activeFormat = format
             device.unlockForConfiguration()
-        } catch {}
+        }
+        Self.applyRate(device, fps: settings.fps, zoom: settings.zoom)
 
         ownsSession = true
         adopt(session)
@@ -234,9 +354,9 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     private func announceOn() {
-        let cam = position == .front ? "frontale" : "posteriore"
         let mode = (session is AVCaptureMultiCamSession) ? " + capture" : ""
-        status("Webcam accesa (\(cam)\(mode)) • \(Self.localIPAddress() ?? "iPad"):\(Self.port)")
+        let info = camera.map { "\($0.localizedName), \(Self.describe($0))" } ?? ""
+        status("Webcam accesa (\(info)\(mode)) • \(Self.localIPAddress() ?? "iPad"):\(Self.port)")
     }
 
     private func stopSession() {
@@ -299,8 +419,9 @@ final class WebcamStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard hasClients, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let image = CIImage(cvPixelBuffer: pixelBuffer)
-        let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.75]
+        var image = CIImage(cvPixelBuffer: pixelBuffer)
+        if liveMirror { image = image.oriented(.upMirrored) }
+        let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): liveQuality]
         guard let jpeg = ciContext.jpegRepresentation(of: image, colorSpace: colorSpace, options: options) else { return }
         netQueue.async { self.broadcast(jpeg) }
     }

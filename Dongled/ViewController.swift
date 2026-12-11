@@ -430,8 +430,14 @@ extension ViewController {
         webcamButton.translatesAutoresizingMaskIntoConstraints = false
         webcamButton.accessibilityLabel = "Webcam"
         webcamButton.addTarget(self, action: #selector(toggleWebcam), for: .touchUpInside)
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(switchWebcamCamera(_:)))
-        webcamButton.addGestureRecognizer(longPress)
+        /// Tap toggles the webcam; long press opens the settings menu
+        webcamButton.showsMenuAsPrimaryAction = false
+        webcamButton.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.webcamMenuElements() ?? [])
+            }
+        ])
+        webcamButton.addAction(UIAction { [weak self] _ in self?.refreshWebcamButton() }, for: .menuActionTriggered)
         view.addSubview(webcamButton)
 
         webcamLabel.textColor = .white
@@ -479,13 +485,106 @@ extension ViewController {
         refreshWebcamButton()
     }
 
-    @objc fileprivate func switchWebcamCamera(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
-        webcam.switchCamera()
-        if !webcam.wantsRunning {
-            showWebcamStatus(webcam.position == .front ? "Userà la fotocamera frontale" : "Userà la fotocamera posteriore")
+    // MARK: Settings menu
+
+    fileprivate func webcamMenuElements() -> [UIMenuElement] {
+        let settings = webcam.settings
+        let camera = webcam.currentCamera
+
+        func choice<T: Equatable>(_ title: String, _ value: T, _ current: T, _ apply: @escaping (inout WebcamSettings, T) -> Void) -> UIAction {
+            UIAction(title: title, state: value == current ? .on : .off) { [weak self] _ in
+                self?.webcam.update { apply(&$0, value) }
+            }
         }
-        refreshWebcamButton()
+
+        // Camera
+        let cameras = WebcamStreamer.availableCameras().map { device in
+            UIAction(title: device.localizedName,
+                     image: UIImage(systemName: device.position == .front ? "person.crop.square" : "camera"),
+                     state: device.uniqueID == camera?.uniqueID ? .on : .off) { [weak self] _ in
+                self?.webcam.update { $0.cameraID = device.uniqueID }
+            }
+        }
+        let cameraMenu = UIMenu(title: "Fotocamera", subtitle: camera?.localizedName,
+                                image: UIImage(systemName: "camera.rotate"), children: cameras)
+
+        // Resolution (only sizes the current camera can deliver)
+        let shortSides = Set((camera?.formats ?? []).map { f -> Int in
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return Int(min(d.width, d.height))
+        })
+        let resolutions: [(String, Int)] = [("720p", 720), ("1080p", 1080), ("1440p", 1440), ("4K", 2160)]
+            .filter { shortSides.isEmpty || shortSides.contains($0.1) }
+        let resolutionMenu = UIMenu(title: "Risoluzione", subtitle: resolutions.first { $0.1 == settings.height }?.0 ?? "\(settings.height)p",
+                                    image: UIImage(systemName: "aspectratio"),
+                                    children: resolutions.map { choice($0.0, $0.1, settings.height) { $0.height = $1 } })
+
+        // Frame rate (up to what the camera supports)
+        let maxFps = (camera?.formats ?? []).flatMap(\.videoSupportedFrameRateRanges).map(\.maxFrameRate).max() ?? 60
+        let rates = [15, 24, 25, 30, 60].filter { Double($0) <= maxFps + 0.01 }
+        let fpsMenu = UIMenu(title: "Fotogrammi al secondo", subtitle: "\(settings.fps) fps",
+                             image: UIImage(systemName: "speedometer"),
+                             children: rates.map { choice("\($0) fps", $0, settings.fps) { $0.fps = $1 } })
+
+        // JPEG quality / bandwidth
+        let qualities: [(String, Double)] = [("Bassa (meno Wi‑Fi)", 0.5), ("Media", 0.75), ("Alta", 0.9)]
+        let qualityMenu = UIMenu(title: "Qualità immagine", subtitle: qualities.first { $0.1 == settings.quality }?.0,
+                                 image: UIImage(systemName: "photo"),
+                                 children: qualities.map { choice($0.0, $0.1, settings.quality) { $0.quality = $1 } })
+
+        // Zoom
+        let maxZoom = Double(camera?.activeFormat.videoMaxZoomFactor ?? 4)
+        let zooms = [1.0, 1.5, 2.0, 3.0].filter { $0 <= maxZoom }
+        let zoomMenu = UIMenu(title: "Zoom", subtitle: String(format: "%g×", settings.zoom),
+                              image: UIImage(systemName: "plus.magnifyingglass"),
+                              children: zooms.map { choice(String(format: "%g×", $0), $0, settings.zoom) { $0.zoom = $1 } })
+
+        let mirror = UIAction(title: "Immagine a specchio", image: UIImage(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right"),
+                              state: settings.mirror ? .on : .off) { [weak self] _ in
+            self?.webcam.update { $0.mirror.toggle() }
+        }
+
+        var options: [UIMenuElement] = [cameraMenu, resolutionMenu, fpsMenu, qualityMenu, zoomMenu, mirror]
+
+        // Apple video effects
+        var effects: [UIMenuElement] = []
+        if camera?.formats.contains(where: \.isCenterStageSupported) == true {
+            effects.append(UIAction(title: "Center Stage (inquadratura automatica)", image: UIImage(systemName: "person.crop.rectangle"),
+                                    state: AVCaptureDevice.isCenterStageEnabled ? .on : .off) { [weak self] _ in
+                AVCaptureDevice.centerStageControlMode = .cooperative
+                AVCaptureDevice.isCenterStageEnabled.toggle()
+                self?.webcam.restartCamera()
+            })
+        }
+        effects.append(UIAction(title: "Sfocatura, luce studio e altri effetti…",
+                                subtitle: AVCaptureDevice.isPortraitEffectEnabled ? "Sfocatura attiva" : "Centro di Controllo",
+                                image: UIImage(systemName: "camera.filters")) { [weak self] _ in
+            AVCaptureDevice.showSystemUserInterface(.videoEffects)
+            /// Formats that support the chosen effect are picked on the next start
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.webcam.restartCamera() }
+        })
+        if let camera, camera.canPerformReactionEffects, camera.availableReactionTypes.count > 0 {
+            let names: [AVCaptureReactionType: String] = [
+                .thumbsUp: "👍 Pollice su", .thumbsDown: "👎 Pollice giù", .balloons: "🎈 Palloncini",
+                .heart: "❤️ Cuore", .fireworks: "🎆 Fuochi d'artificio", .rain: "🌧️ Pioggia",
+                .confetti: "🎉 Coriandoli", .lasers: "✨ Laser",
+            ]
+            let reactions = camera.availableReactionTypes.sorted { $0.rawValue < $1.rawValue }.map { type in
+                UIAction(title: names[type] ?? type.rawValue) { [weak camera] _ in camera?.performEffect(for: type) }
+            }
+            effects.append(UIMenu(title: "Reazioni", image: UIImage(systemName: "hand.thumbsup"), children: reactions))
+        }
+        options.append(UIMenu(title: "Effetti video Apple", image: UIImage(systemName: "wand.and.stars"), children: effects))
+
+        let address = "\(WebcamStreamer.localIPAddress() ?? "iPad"):\(WebcamStreamer.port)"
+        let header = UIMenu(title: webcam.wantsRunning ? "Webcam accesa • \(address)" : "Webcam spenta", options: .displayInline, children: [
+            UIAction(title: webcam.wantsRunning ? "Spegni webcam" : "Accendi webcam",
+                     image: UIImage(systemName: webcam.wantsRunning ? "video.slash" : "video"),
+                     attributes: webcam.wantsRunning ? .destructive : []) { [weak self] _ in
+                self?.toggleWebcam()
+            }
+        ])
+        return [header, UIMenu(options: .displayInline, children: options)]
     }
 
     @objc fileprivate func revealWebcamButton() {

@@ -38,6 +38,7 @@ final class CaptureManager: NSObject {
     private var externalDevice: AVCaptureDevice?
     private var webcamCamera: AVCaptureDevice?
     private var webcamOutput: AVCaptureVideoDataOutput?
+    private var webcamSettings = WebcamSettings()
     private var webcamOnlySession: AVCaptureSession?
     /// Called on the session queue with the session now carrying the webcam output, or nil and a reason
     var onWebcamSession: ((AVCaptureSession?, String) -> Void)?
@@ -219,11 +220,12 @@ final class CaptureManager: NSObject {
     // MARK: - Webcam (iPad)
 
     /// Adds (camera + output) to the capture pipeline, or removes it when both are nil.
-    func setWebcam(camera: AVCaptureDevice?, output: AVCaptureVideoDataOutput?) {
+    func setWebcam(camera: AVCaptureDevice?, output: AVCaptureVideoDataOutput?, settings: WebcamSettings = WebcamSettings()) {
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.webcamCamera = camera
             self.webcamOutput = output
+            self.webcamSettings = settings
             self.stopWebcamOnlySession()
 
             if let device = self.externalDevice, let old = self.captureSession {
@@ -249,9 +251,7 @@ final class CaptureManager: NSObject {
         if session.isMultitaskingCameraAccessSupported {
             session.isMultitaskingCameraAccessEnabled = true
         }
-        if session.canSetSessionPreset(.hd1280x720) {
-            session.sessionPreset = .hd1280x720
-        }
+        session.sessionPreset = .inputPriority
         guard let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
             session.commitConfiguration()
             onWebcamSession?(nil, "camera unavailable")
@@ -265,7 +265,10 @@ final class CaptureManager: NSObject {
         }
         session.addOutput(output)
         session.commitConfiguration()
-        Self.lockFrameRate(camera, fps: 30)
+        if let format = WebcamStreamer.candidateFormats(for: camera, settings: webcamSettings, multiCam: false).first {
+            Self.apply(format, to: camera)
+        }
+        WebcamStreamer.applyRate(camera, fps: webcamSettings.fps, zoom: webcamSettings.zoom)
         webcamOnlySession = session
         onWebcamSession?(session, "")
         session.startRunning()
@@ -284,10 +287,8 @@ final class CaptureManager: NSObject {
                                      camera: AVCaptureDevice,
                                      output: AVCaptureVideoDataOutput) -> (AVCaptureSession?, String) {
         let externalFormats = Self.multiCamFormats(external, maxWidth: 1920).sorted { Self.area($0) > Self.area($1) }
-        let cameraFormats = Self.multiCamFormats(camera, maxWidth: 1920).sorted {
-            /// Prefer 1280×720, then larger, to keep the hardware cost low
-            abs(Self.area($0) - 1280 * 720) < abs(Self.area($1) - 1280 * 720)
-        }
+        /// Camera formats in order of preference for the user's settings; lower ones are fallbacks
+        let cameraFormats = WebcamStreamer.candidateFormats(for: camera, settings: webcamSettings, multiCam: true)
         print("MultiCam formats: card \(externalFormats.count), camera \(cameraFormats.count)")
         guard !externalFormats.isEmpty else { return (nil, "capture card has no multi-camera format") }
         guard !cameraFormats.isEmpty else { return (nil, "camera has no multi-camera format") }
@@ -324,7 +325,8 @@ final class CaptureManager: NSObject {
         guard session.canAddConnection(connection) else { return fail("camera connection refused") }
         session.addConnection(connection)
 
-        /// Pick the largest card format that fits the hardware budget together with the camera
+        /// Pick the largest card format that fits the hardware budget together with the camera.
+        /// The PC screen comes first: the camera falls back to smaller formats before the card does.
         var fits = false
         search: for externalFormat in externalFormats {
             for cameraFormat in cameraFormats {
@@ -340,7 +342,7 @@ final class CaptureManager: NSObject {
         guard fits else { return fail("too heavy for the hardware (cost \(String(format: "%.2f", session.hardwareCost)))") }
 
         session.commitConfiguration()
-        Self.lockFrameRate(camera, fps: 30)
+        WebcamStreamer.applyRate(camera, fps: webcamSettings.fps, zoom: webcamSettings.zoom)
         return (session, "")
     }
 
@@ -368,16 +370,6 @@ final class CaptureManager: NSObject {
         } catch {
             print("Failed to set format on \(device.localizedName): \(error)")
         }
-    }
-
-    private static func lockFrameRate(_ device: AVCaptureDevice, fps: Int32) {
-        let supported = device.activeFormat.videoSupportedFrameRateRanges.contains {
-            $0.minFrameRate <= Float64(fps) && Float64(fps) <= $0.maxFrameRate
-        }
-        guard supported, (try? device.lockForConfiguration()) != nil else { return }
-        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: fps)
-        device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: fps)
-        device.unlockForConfiguration()
     }
 
     // MARK: - Start Session

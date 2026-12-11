@@ -21,6 +21,10 @@
 		<string>ar</string>
 		<string>th</string>
 	</array>
+	<key>NSCameraPortraitEffectEnabled</key>
+	<true/>
+	<key>NSCameraReactionEffectsEnabled</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Serve per inviare la fotocamera dell'iPad al PC come webcam.</string>
 	<key>NSBonjourServices</key>
