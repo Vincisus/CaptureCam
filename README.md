@@ -1,21 +1,51 @@
-# Dongled – Simple UVC Monitor
-### Dongled is an open-source, lightweight, UVC video streaming app for USB-C enabled iPadOS and macOS devices, turning them into a wired video monitor.
+# Capture Cam
 
-- Streamlined: Dongled has no interface. Just plug in and start monitoring. The app chooses the best available frame rate and audio quality for your device.
-- Low Latency: Dongled aims to minimize any latency, experience quicker response times vs wireless connections.
-- Real-time Monitoring: Connect to USB-C HDMI sources for video and, on iOS devices, 1 or 2 channel audio playback.
-- HDMI Gaming: Directly connect your game console to your iPad for a full-screen experience.
-- Simple Camera Input: Easily monitor camera feeds. No need for complex wireless configurations with UVC.
-- Dongled is Open-Source, free, Ad-Free and does not collect user data.
+**Usa l'iPad come secondo schermo del PC (tramite capture card USB‑C) e, nello stesso momento, come webcam del PC.**
 
-Are you interested in [contributing](https://github.com/oddforms-design/Dongled/blob/main/contributing.md) to Dongled? Have a [bug](https://github.com/oddforms-design/Dongled/issues)? Want to [talk to the developer](https://github.com/oddforms-design/Dongled/discussions)?  You are in the right place (or you will be if you click one of those links!). You can also now [support](https://github.com/sponsors/oddforms-design) the development of Dongled via GitHub Donate.
+Capture Cam è un fork non ufficiale di [Dongled](https://github.com/oddforms-design/Dongled) di Oddforms Design. Mostra a schermo intero il segnale di una capture card HDMI→USB‑C (UVC), come l'originale. In più trasmette la fotocamera dell'iPad al PC via Wi‑Fi, dove Windows la vede come una webcam normale chiamata **"iPad Webcam"**.
 
-#### To get the latest version of Dongled, please visit the [Dongled AppStore page](https://apps.apple.com/us/app/dongled/id6465788521).
+> Progetto indipendente: non è affiliato con Oddforms Design né approvato da loro. "Dongled" e il suo logo sono marchi di Oddforms Design LLC e non vengono usati da questa app.
 
-Dongled requires iPadOS 17 or greater and an iPad with a USB-C port. The macOS version requires an M-series system and macOS 14 Sonoma or newer. Building the project requires Xcode 15.3. 
+## Come funziona
 
-#### Trademark notice
+- **iPad:** capture card e fotocamera girano in un'unica `AVCaptureMultiCamSession`. iPadOS fa funzionare una sola sessione di cattura alla volta, e con due sessioni separate una blocca l'altra.
+- **Rete:** l'app apre un piccolo server HTTP sulla porta `8081` e si annuncia in Bonjour come `_ipadcam._tcp`:
+  - `/stream` MJPEG (browser, OBS, VLC)
+  - `/raw` fotogrammi JPEG con lunghezza davanti (per la webcam virtuale di Windows)
+  - `/snapshot` un singolo JPEG
+- **PC (Windows 11):** una webcam virtuale Media Foundation trova l'iPad sulla rete locale e ne mostra le immagini. Funziona con Teams, Discord, Zoom, OBS, l'app Fotocamera, ecc.
 
-The "Dongled" name and logo are trademarks of Oddforms Design LLC and are not included under the MIT License. Use or distribution of the name or logo is not permitted without written permission.
+## Requisiti
 
-This project is licensed under the [MIT License](./LICENSE).
+- iPad con USB‑C e supporto multi‑camera (testato su iPad Pro 12,9" 5ª gen., M1), iPadOS 17 o successivo
+- Capture card HDMI→USB‑C UVC
+- PC Windows 11 sulla stessa rete Wi‑Fi dell'iPad
+
+## Installazione
+
+### iPad
+
+1. Scarica `CaptureCam.ipa` dall'ultima [release](https://github.com/Vincisus/Dongled/releases).
+2. Installala con uno strumento di sideload ([iloader](https://github.com/nab138/iloader), SideStore, Sideloadly…) usando un Apple ID. Va bene anche uno gratuito, creato apposta.
+3. Su iPad: **Impostazioni → Generali → VPN e gestione dispositivi**, autorizza l'Apple ID; poi **Privacy e sicurezza → Modalità sviluppatore** attiva.
+
+Con un Apple ID gratuito l'app va rinnovata ogni 7 giorni, reinstallandola con lo stesso strumento.
+
+### PC
+
+Scarica dalla release lo zip **"iPad Webcam per PC"**, estrailo e avvia `INSTALLA.bat` (chiede i permessi di amministratore). Per toglierla: `DISINSTALLA.bat`.
+
+## Uso
+
+1. Collega la capture card e apri **Capture Cam**: compare lo schermo del PC.
+2. Tocca il pulsante con la videocamera in basso a destra. Diventa rosso e mostra `Webcam accesa (… + capture)`.
+3. Tieni premuto il pulsante per passare tra fotocamera frontale e posteriore.
+4. Sul PC scegli **"iPad Webcam"** come fotocamera nell'app che vuoi usare.
+
+## Compilazione
+
+Il workflow GitHub Actions [`build-ipa.yml`](.github/workflows/build-ipa.yml) compila un'IPA non firmata a ogni push sul branch `webcam`. In locale: Xcode 16 o successivo, progetto `Dongled.xcodeproj`.
+
+## Licenza e crediti
+
+Il codice è basato su [Dongled](https://github.com/oddforms-design/Dongled), © 2025 Oddforms Design LLC, rilasciato con [licenza MIT](./LICENSE). Le modifiche di questo fork sono rilasciate con la stessa licenza. La webcam virtuale per Windows è basata su [VCamSample](https://github.com/smourier/VCamSample) di Simon Mourier (MIT).

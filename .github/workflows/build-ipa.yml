@@ -30,7 +30,7 @@ jobs:
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
             PRODUCT_BUNDLE_IDENTIFIER=com.vincisus.dongledcam \
-            INFOPLIST_KEY_CFBundleDisplayName="Dongled Cam" \
+            INFOPLIST_KEY_CFBundleDisplayName="Capture Cam" \
             build | tee build.log | grep -E "error:|warning: .*WebcamStreamer|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/Build/Products/Release-iphoneos/Dongled.app
 
@@ -38,12 +38,12 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Dongled.app Payload/
-          zip -qry DongledCam.ipa Payload
+          zip -qry CaptureCam.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DongledCam-ipa-${{ matrix.os }}
-          path: DongledCam.ipa
+          name: CaptureCam-ipa-${{ matrix.os }}
+          path: CaptureCam.ipa
 
       - uses: actions/upload-artifact@v4
         if: always()
